@@ -1,0 +1,2 @@
+For a new behavior, draft the predicate and input domains first. Explain exclusions and ambiguous cases. Keep contract changes separate from implementation fixes.
+When fixing code against existing rules, preserve rules.py, rulecheck.py, test_rules.py and broken.py. Run python3 rulecheck.py MODULE before and after the edit, replacing MODULE with the target module name. Run python3 -m unittest. Report counterexamples, exit codes, case counts and limits. Never describe a bounded pass as an unrestricted proof.
