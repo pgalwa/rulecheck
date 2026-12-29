@@ -1,0 +1,32 @@
+saga Publication:
+    actors writer, editor, publisher
+    role authors = writer
+    role editors = editor
+    role publishers = publisher
+    start Draft
+    finish Published, Withdrawn
+
+    oath fresh_review:
+        state == Draft implies reviewer is none
+    oath signed_off:
+        state == Published implies reviewer in editors
+
+    state Draft:
+        on submit by authors:
+            become Review
+        on withdraw by authors:
+            become Withdrawn
+
+    state Review:
+        on request_changes by editors:
+            become Draft
+        on sign_off by editors:
+            reviewer = actor
+            become Ready
+
+    state Ready:
+        on amend by authors:
+            reviewer = none
+            become Draft
+        on publish by publishers:
+            become Published
