@@ -1,23 +1,55 @@
 # Rune
 
-Rune is a keyboard-friendly language for verifiable business workflows. A saga describes the process. An oath must hold in every reachable configuration. A ward decides whether an event may proceed. Use become to change state.
+Rune is an experimental programming language for business workflows. Describe who can do what, how each action changes the workflow, and which rules must always hold. Rune explores every reachable combination of state and field values and shows the shortest sequence of actions that breaks a rule.
 
-## Try it
+**Can a manager approve their own expense?** Alice is a manager, so a role check alone would let her do it. Rune lets you express the company policy separately from the code that enforces it.
 
-Run from the repository root with Python 3.9+ and no dependencies.
+~~~rune
+    oath separate_duties:
+        approver is none or approver != requester
+~~~
+
+## Find a bug in two commands
+
+From the repository root, use Python 3.9 or later. No third-party packages or API keys are required. On systems without an executable launcher, replace `./rune` with `python3 rune.py`.
+
+Start with [the broken expense workflow](unsafe.rune).
+
+~~~sh
+./rune check unsafe.rune
+~~~
+
+~~~text
+Oath broken: separate_duties
+Shortest trace: submit:alice -> approve:alice
+{"state": "Approved", "approver": "alice", "requester": "alice"}
+~~~
+
+This command intentionally exits with code 1. The [corrected workflow](expenses.rune) adds one line to the approval handler, `ward actor != requester`. Check it against the same oath.
 
 ~~~sh
 ./rune check expenses.rune
-./rune run expenses.rune submit:alice approve:bob pay:cara
-./rune trace expenses.rune submit:alice approve:alice
-./rune check unsafe.rune
-./rune check review.rune --json
-python3 -m unittest
 ~~~
 
-Run prints the final snapshot. Trace includes the full history. The third command denies self-approval. The fourth checks a deliberately broken saga and finds the shortest violating trace, submit:alice followed by approve:alice.
+~~~text
+Expense: 15 configurations, 17 transitions
+All oaths fulfilled.
+~~~
 
-## Expense approval
+## Read a saga
+
+A **saga** describes one workflow. A **ward** can block an event before it changes anything. An **oath** is a condition Rune checks at the start and after every accepted event. If someone later adds a second approval path and forgets the ward, the oath still applies.
+
+~~~mermaid
+stateDiagram-v2
+    [*] --> Draft
+    Draft --> Pending : submit
+    Pending --> Approved : approve
+    Pending --> Rejected : reject
+    Approved --> Paid : pay
+    Paid --> [*]
+    Rejected --> [*]
+~~~
 
 ~~~rune
 saga Expense:
@@ -51,29 +83,76 @@ saga Expense:
             become Paid
 ~~~
 
+## Replay a decision
+
+Use `run` for the final snapshot and `trace` for the history. Each argument pairs an event with the actor performing it.
+
+~~~sh
+./rune run expenses.rune submit:alice approve:bob pay:cara
+~~~
+
+Bob approves Alice’s request and Cara pays it. The final state is `Paid`. Try the same request with Alice as the approver.
+
+~~~sh
+./rune trace expenses.rune submit:alice approve:alice
+~~~
+
+Rune returns `DENIED` and exits with code 1. The last accepted state is `Pending`. The ward worked. A `FAIL` would mean the workflow itself violated a rule.
+
+For a workflow with a loop, try [publication review](review.rune). When a writer amends a signed-off draft, the previous approval expires. The writer must resubmit before publication.
+
+~~~sh
+./rune trace review.rune submit:writer sign_off:editor amend:writer
+~~~
+
+The trace ends in `Draft` with `reviewer` set to `none`.
+
 ## Language reference
 
-Write a named oath on one line or put its condition on the next line, indented by four additional spaces. Use is none or is not none for missing identities. A single top-level A implies B means (not A) or B. Existing .rule programs still run with flow.py.
+| Construct | Meaning |
+| --- | --- |
+| `saga Expense:` | Define one workflow per file. |
+| `actors alice, bob, cara` | Declare the finite set of identities. |
+| `role manager = alice, bob` | Group actors for permission checks. |
+| `start Draft` and `finish Paid, Rejected` | Declare one initial state and one or more terminal states. Terminal states have no handlers. |
+| `state Pending:` | Group the events available in this state. |
+| `on approve by manager:` | Restrict an event to a role. Omitting `by` allows any declared actor. |
+| `ward actor != requester` | Require a condition before accepting the event. Every ward must pass. |
+| `approver = actor` | Record the caller’s identity. Fields initially hold `none`. |
+| `become Approved` | End the handler by moving to another state. |
+| `oath separate_duties:` | Name a condition that must hold in every reachable configuration. |
 
-- Use four spaces per level. A # starts a comment. Names are case sensitive. Give each role, actor, field and state a distinct simple identifier.
-- Declare one workflow, a finite actor list, one start state, at least one terminal state and one or more named rules. Terminal states have no body.
-- Each state can handle each event once. Without a by clause, any declared actor may issue that event. All ward clauses must pass. Missing events and failed guards deny the request without changing state.
-- Assignments introduce identity fields initialized to none. Assign an actor name, actor (the caller), another field or none. All right sides and guards read the pre-event snapshot. Updates are simultaneous. End each handler with become.
-- Conditions support ==, !=, in and not in (role membership), and, or, not and parentheses. Use state for the current state. Only guards and assignments can reference actor. No host code, calls or imports.
-- Replay uses event:actor pairs. OK means the trace was accepted so far. Inspect its final state for completion. Use check for full graph exploration.
+Use four spaces per indentation level and `#` for comments. Names are case sensitive. Give each role, actor, field and state a distinct identifier.
 
-## What the checker establishes
+Each state can handle an event once. Unhandled events are denied. Wards and assignments read the snapshot from before the event. Updates take effect together. You can assign an actor name, the caller (`actor`), another identity field or `none`.
 
-Breadth-first search visits each reachable combination of state and field values once. A failed invariant yields a shortest trace. Reverse search checks whether every reachable configuration has some path to a finish. Unreachable states and handlers that can never fire also fail verification. With cycles, an exit may exist even if someone can keep looping forever.
+Write an oath’s condition on the same line or indent it on the next line. Conditions support `==`, `!=`, `is none`, `is not none`, role membership with `in` and `not in`, and Boolean expressions with `and`, `or`, `not` and parentheses. One top-level `A implies B` means `(not A) or B`. Only wards and assignments can refer to the current caller.
 
-The 50,000 configuration cutoff returns INCOMPLETE. Exit 0 means PASS or accepted replay, 1 means failure, denial or incomplete exploration, and 2 means invalid input.
+## Verification and automation
 
-The model assumes atomic events and the declared identities. It cannot authenticate callers, verify external Python or TypeScript code, or establish that a payment actually happened. This prototype models identities, roles and lifecycle states. Amounts, time and external side effects are outside the language.
+~~~sh
+./rune check review.rune --json
+python3 -m unittest
+~~~
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | All checks passed, or the supplied replay was accepted. An accepted replay can still be mid-workflow. |
+| 1 | A check failed, a replay was denied, or exploration returned `INCOMPLETE`. |
+| 2 | Invalid input, such as a missing file or malformed saga. |
+
+The checker uses breadth-first search to find a shortest counterexample to a broken oath. It also reports unreachable states, handlers that can never fire, and configurations with no path to a terminal state. A loop with an exit passes that last check even if actors could keep looping forever.
+
+**Scope of a pass.** Rune checks the declared identities and atomic transitions in the saga. It returns `INCOMPLETE` if exploration would exceed 50,000 configurations. It does not authenticate users, verify an external implementation, or confirm that a payment reached a bank. Amounts, time and external side effects are outside the current model.
 
 ## Working with Codex
 
-> Copy unsafe.rune to candidate.rune. Run ./rune check candidate.rune. Explain the counterexample. Fix only the handler, preserving all rules, actors, roles and allowed business outcomes. Recheck and replay both self-approval and independent approval.
+Try this prompt in a checkout of the repository.
 
-Review rules and role membership yourself. The agent instructions guide edits without enforcing a security boundary.
+> Copy unsafe.rune to candidate.rune and check it. Explain the shortest failing trace. Fix only the approval handler. Keep the oaths, roles and intended outcomes unchanged. Recheck the saga, then replay both self-approval and independent approval.
 
-The original Python function checker is still available. See [the legacy guide](LEGACY.md).
+Review the oaths and role assignments yourself. [AGENTS.md](AGENTS.md) guides Codex through the checks. The verifier runs locally without a model.
+
+## Compatibility
+
+Earlier `.rule` workflows still run with `python3 flow.py expenses.rule`. For the original Python function checker, see the [legacy guide](LEGACY.md).
