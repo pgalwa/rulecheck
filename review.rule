@@ -1,0 +1,30 @@
+workflow Publication:
+    actors writer, editor, publisher
+    role authors = writer
+    role editors = editor
+    role publishers = publisher
+    start Draft
+    finish Published, Withdrawn
+
+    rule fresh_review: state != Draft or reviewer == none
+    rule signed_off: state != Published or reviewer in editors
+
+    state Draft:
+        on submit by authors:
+            goto Review
+        on withdraw by authors:
+            goto Withdrawn
+
+    state Review:
+        on request_changes by editors:
+            goto Draft
+        on sign_off by editors:
+            reviewer = actor
+            goto Ready
+
+    state Ready:
+        on amend by authors:
+            reviewer = none
+            goto Draft
+        on publish by publishers:
+            goto Published
