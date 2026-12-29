@@ -1,0 +1,27 @@
+workflow Expense:
+    actors alice, bob, cara
+    role manager = alice, bob
+    role finance = cara
+    start Draft
+    finish Paid, Rejected
+
+    rule separate_duties: approver == none or approver != requester
+    rule approved_first: state != Paid or approver in manager
+
+    state Draft:
+        on submit:
+            requester = actor
+            goto Pending
+
+    state Pending:
+        on approve by manager:
+            require actor != requester
+            approver = actor
+            goto Approved
+
+        on reject by manager:
+            goto Rejected
+
+    state Approved:
+        on pay by finance:
+            goto Paid
