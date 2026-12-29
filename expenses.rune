@@ -1,0 +1,29 @@
+saga Expense:
+    actors alice, bob, cara
+    role manager = alice, bob
+    role finance = cara
+    start Draft
+    finish Paid, Rejected
+
+    oath separate_duties:
+        approver is none or approver != requester
+    oath approved_first:
+        state == Paid implies approver in manager
+
+    state Draft:
+        on submit:
+            requester = actor
+            become Pending
+
+    state Pending:
+        on approve by manager:
+            ward actor != requester
+            approver = actor
+            become Approved
+
+        on reject by manager:
+            become Rejected
+
+    state Approved:
+        on pay by finance:
+            become Paid
