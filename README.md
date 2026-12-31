@@ -4,6 +4,8 @@
 
 AI made writing software cheap. Understanding it is still expensive.
 
+**Maybe the human in the loop is expensive because we've given them a terrible interface for participating in that loop.**
+
 Rune is an experimental programming language for business logic, designed to be written by AI, reviewed by humans and verified by machines.
 
 ## Conciseness is a language feature
