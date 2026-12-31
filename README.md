@@ -1,6 +1,86 @@
 # Rune
 
-Rune is an experimental programming language for business workflows. Describe who can do what, how each action changes the workflow, and which rules must always hold. Rune explores every reachable combination of state and field values and shows the shortest sequence of actions that breaks a rule.
+**The code itself should be the shortest accurate explanation of what the software does.**
+
+AI made writing software cheap. Understanding it is still expensive.
+
+Rune is an experimental programming language for business logic, designed to be written by AI, reviewed by humans and verified by machines.
+
+## Conciseness is a language feature
+
+How many times can a failed payment be retried? When does a cancellation take effect? Can a customer be charged twice? You can answer all three by reading [subscription.rune](subscription.rune).
+
+~~~rune
+saga Subscription:
+    actors customer, provider, clock
+    role billing = provider
+    role timer = clock
+    role owner = customer
+    start Trial
+    finish Suspended, Cancelled
+
+    oath no_double_charge: at most one charge per period_end
+
+    state Trial:
+        after 14 days by timer -> Collecting
+        on cancel by owner -> Cancelled
+
+    state Collecting:
+        on payment_failed by billing:
+            retry 3 times within 7 days by timer otherwise Suspended
+        on payment_succeeded by billing:
+            emit charge
+            become Active
+        on cancel by owner -> Cancelled
+
+    state Active:
+        on period_end by timer -> Collecting
+        on cancel by owner -> Ending
+
+    state Ending:
+        on period_end by timer -> Cancelled
+~~~
+
+The customer starts with a 14-day trial. Cancelling during the trial stops it immediately. Cancelling after payment keeps the subscription in `Ending` until the billing period closes.
+
+## Try it
+
+Run from the repository root with Python 3.9 or later. No third-party packages or API keys are required. You can substitute `python3 rune.py` for `./rune`.
+
+~~~sh
+./rune check subscription.rune
+~~~
+
+~~~text
+Subscription: 40 configurations, 118 transitions
+All oaths fulfilled.
+~~~
+
+Rune explores the workflow without waiting for a real clock or contacting a payment provider. To see the double-charge check in action, change `become Active` to `become Collecting` in a scratch copy. After 14 clock ticks, two consecutive payment successes break the oath.
+
+## Timing, retries and effects
+
+| Syntax | Behaviour |
+| --- | --- |
+| `on cancel by owner -> Ending` | Handle an event with a single transition. Use a block when the handler needs a ward, assignment or effect. |
+| `after 14 days by timer -> Collecting` | The 14th accepted `day:clock` event moves the trial into collection. Only a member of the timer role can advance this clock. |
+| `retry 3 times within 7 days by timer otherwise Suspended` | The first failure opens a seven-day window with three further attempts. A fourth failure or the seventh day tick moves the workflow to Suspended, whichever comes first. Later failures never extend the window. |
+| `emit charge` | Record one named effect on the resulting snapshot. The next step replaces or clears it. |
+| `oath no_double_charge: at most one charge per period_end` | Count charges from the start. Each accepted period_end resets the count before its own effects. A second charge in one period breaks the oath. |
+
+A timer or retry policy reserves the `day` event in its state. Retry windows start only after the first failure. Leaving the state clears the timer and retry budget. The caller supplies payment outcomes and clock ticks. Rune neither schedules attempts nor processes payments. The period boundary must be a named event other than `day`.
+
+## Build a verified transition table
+
+~~~sh
+./rune build subscription.rune
+~~~
+
+A successful build writes JSON to stdout. Start at node zero and follow the edge matching the current node, event and actor. Each target node contains the next snapshot. An absent edge means the action is denied.
+
+A failed or incomplete check returns a nonzero exit code and writes diagnostics to stderr, leaving stdout empty. The artifact is a finite transition table. External applications still need to authenticate actors and deliver effects reliably.
+
+## Find a permissions bug
 
 **Can a manager approve their own expense?** Alice is a manager, so a role check alone would let her do it. Rune lets you express the company policy separately from the code that enforces it.
 
@@ -9,9 +89,7 @@ Rune is an experimental programming language for business workflows. Describe wh
         approver is none or approver != requester
 ~~~
 
-## Find a bug in two commands
-
-From the repository root, use Python 3.9 or later. No third-party packages or API keys are required. On systems without an executable launcher, replace `./rune` with `python3 rune.py`.
+### Compare two implementations
 
 Start with [the broken expense workflow](unsafe.rune).
 
@@ -143,7 +221,7 @@ python3 -m unittest
 
 The checker uses breadth-first search to find a shortest counterexample to a broken oath. It also reports unreachable states, handlers that can never fire, and configurations with no path to a terminal state. A loop with an exit passes that last check even if actors could keep looping forever.
 
-**Scope of a pass.** Rune checks the declared identities and atomic transitions in the saga. It returns `INCOMPLETE` if exploration would exceed 50,000 configurations. It does not authenticate users, verify an external implementation, or confirm that a payment reached a bank. Amounts, time and external side effects are outside the current model.
+**Scope of a pass.** Rune checks the declared identities and atomic transitions in the saga. It returns `INCOMPLETE` if exploration would exceed 50,000 configurations. It does not authenticate users, verify an external implementation, or confirm that a payment reached a bank. Amounts, wall-clock time and execution of external effects are outside the current model.
 
 ## Working with Codex
 

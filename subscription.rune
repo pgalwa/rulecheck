@@ -1,0 +1,28 @@
+saga Subscription:
+    actors customer, provider, clock
+    role billing = provider
+    role timer = clock
+    role owner = customer
+    start Trial
+    finish Suspended, Cancelled
+
+    oath no_double_charge: at most one charge per period_end
+
+    state Trial:
+        after 14 days by timer -> Collecting
+        on cancel by owner -> Cancelled
+
+    state Collecting:
+        on payment_failed by billing:
+            retry 3 times within 7 days by timer otherwise Suspended
+        on payment_succeeded by billing:
+            emit charge
+            become Active
+        on cancel by owner -> Cancelled
+
+    state Active:
+        on period_end by timer -> Collecting
+        on cancel by owner -> Ending
+
+    state Ending:
+        on period_end by timer -> Cancelled
